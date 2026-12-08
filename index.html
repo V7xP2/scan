@@ -265,6 +265,18 @@ function stamp(d) {
     dos(d.getMinutes());
 }
 
+/* Deja el nombre en A-Z0-9, quitando acentos y todo lo demas.
+ *
+ * NO ES SOLO COSMETICA: es lo unico que impide que las firmas de aqui y las de
+ * las apps se separen. Aqui se firma con TextEncoder (UTF-8) y las apps con
+ * charCodeAt(i) & 0xff (Latin-1): esos dos coinciden SOLO en ASCII. Con el
+ * nombre sin limpiar, "JOSE" firma igual en los dos lados pero "JOSÉ" no, y el
+ * cliente dicta un codigo correcto que la TV rechaza sin explicacion.
+ *
+ * Por eso todo lo que vaya a firmarse tiene que pasar por aqui antes. Si algun
+ * dia se firma un nombre sin limpiar, el fallo aparece solo con acentos y es
+ * dificil de encontrar.
+ */
 function tidyName(name) {
   var upper = (name || '').toUpperCase();
 
@@ -292,6 +304,8 @@ function tidyName(name) {
 // FIRMA HMAC
 // ---------------------------------------------------------
 
+/* name tiene que venir ya pasado por tidyName(): en A-Z0-9.
+ * bytes() es UTF-8 y las apps leen Latin-1; coinciden solo en ASCII. */
 function firma(clave, id, name, expires) {
 
   return crypto.subtle.importKey(
