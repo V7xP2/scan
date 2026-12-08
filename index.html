@@ -76,14 +76,32 @@ button.ghost{background:#272727;color:#f1f1f1}
 
 <div id="form">
 
+<label for="token">Clave de vendedor</label>
+<input id="token" type="password" autocomplete="off"
+  placeholder="Se guarda en este teléfono">
+
 <label for="name">Nombre</label>
-<input id="name" type="text" readonly
-  placeholder="Viene del código QR">
+<input id="name" type="text" autocomplete="off" placeholder="Carlos">
+
+<label for="term">Tiempo</label>
+<select id="term">
+  <option value="3min">3 minutos (prueba)</option>
+  <option value="15min">15 minutos (prueba)</option>
+  <option value="1m" selected>1 mes</option>
+  <option value="3m">3 meses</option>
+  <option value="6m">6 meses</option>
+  <option value="1y">1 año</option>
+  <option value="forever">Indefinido</option>
+</select>
+
+<label for="code">Código</label>
+<input id="code" type="text" inputmode="text"
+  autocapitalize="characters" autocomplete="off"
+  spellcheck="false" placeholder="Se crea solo al escribir el nombre" readonly>
 
 <label for="encrypted">Encriptado (AES-256-GCM)</label>
-<input id="encrypted" type="text"
-  autocomplete="off" spellcheck="false"
-  placeholder="Se genera solo, o pega uno aquí">
+<input id="encrypted" type="text" readonly
+  placeholder="Se genera automáticamente">
 
 <button id="btnEnviar">Enviar al televisor</button>
 
@@ -100,26 +118,13 @@ button.ghost{background:#272727;color:#f1f1f1}
 // CONFIGURACIÓN
 // ---------------------------------------------------------
 
-var CLAVES = [];
-
-var ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-var SIGN_LEN = 8;
-
-// IMPORTANTE:
-// Cambia este secreto y configura el mismo en el televisor.
-// Este ejemplo en el navegador NO protege el secreto frente
-// a usuarios que puedan inspeccionar el código fuente.
-var AES_SECRET = 'CAMBIA-ESTA-CLAVE-SECRETA';
-
-var MINUTOS = {
-  '3min': 3,
-  '15min': 15,
-  '1m': 30 * 24 * 60,
-  '3m': 90 * 24 * 60,
-  '6m': 180 * 24 * 60,
-  '1y': 365 * 24 * 60,
-  'forever': 0
-};
+// El Worker que firma las licencias (android/cloudflare/licencia-worker.js).
+//
+// Las claves de firma ya NO están en esta página. Antes se firmaba aquí, en el
+// navegador, y para eso claves.json tenía que estar publicado al lado de este
+// archivo: cualquiera podía descargarlo y emitirse una licencia indefinida.
+// Ahora las claves viven sólo en el Worker, y aquí se pide el código ya hecho.
+var WORKER = 'https://asenix-licencias.TU-USUARIO.workers.dev';
 
 // ---------------------------------------------------------
 // ELEMENTOS
@@ -130,6 +135,9 @@ var btnCamara = document.getElementById('btnCamara');
 var btnEnviar = document.getElementById('btnEnviar');
 
 var campoName = document.getElementById('name');
+var campoTerm = document.getElementById('term');
+var campoToken = document.getElementById('token');
+var campoCode = document.getElementById('code');
 var campoEncrypted = document.getElementById('encrypted');
 
 var form = document.getElementById('form');
@@ -143,26 +151,36 @@ var scanner = null;
 
 var params = new URLSearchParams(location.search);
 var tv = params.get('tv') || '';
-var nombre = params.get('name') || '';
+var urlName = params.get('name') || '';
 
 if (tv) {
   try { localStorage.setItem('tv', tv); } catch (e) {}
 } else {
   try { tv = localStorage.getItem('tv') || ''; } catch (e) {}
 }
-
-if (nombre) {
-  try { localStorage.setItem('name', nombre); } catch (e) {}
-} else {
-  try { nombre = localStorage.getItem('name') || ''; } catch (e) {}
-}
-
-campoName.value = nombre;
+if (urlName) campoName.value = urlName;
 
 function di(texto, clase) {
   estado.textContent = texto;
   estado.className = clase || '';
 }
+
+// ---------------------------------------------------------
+// CLAVE DE VENDEDOR
+// ---------------------------------------------------------
+
+/* Se queda guardada en este teléfono para no teclearla cada vez. No es un
+   secreto fuerte (quien use este teléfono la tiene), sólo evita que cualquiera
+   que encuentre la página pueda emitirse licencias. */
+try {
+  var guardado = localStorage.getItem('token');
+  if (guardado) campoToken.value = guardado;
+} catch (e) {}
+
+campoToken.addEventListener('input', function () {
+  try { localStorage.setItem('token', campoToken.value); } catch (e) {}
+  di('');
+});
 
 // ---------------------------------------------------------
 // INTERFAZ
@@ -182,7 +200,7 @@ function listo() {
   mostrarDestino();
 
   document.getElementById('intro').textContent =
-    'Pega el código encriptado y envíalo al televisor.';
+    'Escribe el nombre, elige el tiempo y envíalo al televisor.';
 
   btnCamara.textContent = 'Leer otro televisor';
 }
@@ -192,22 +210,6 @@ if (tv) listo();
 // ---------------------------------------------------------
 // FUNCIONES DE LICENCIA
 // ---------------------------------------------------------
-
-function bytes(texto) {
-  return new TextEncoder().encode(texto);
-}
-
-function dos(n) {
-  return (n < 10 ? '0' : '') + n;
-}
-
-function stamp(d) {
-  return String(d.getFullYear()) +
-    dos(d.getMonth() + 1) +
-    dos(d.getDate()) +
-    dos(d.getHours()) +
-    dos(d.getMinutes());
-}
 
 function tidyName(name) {
   var upper = (name || '').toUpperCase();
@@ -233,92 +235,77 @@ function tidyName(name) {
 }
 
 // ---------------------------------------------------------
-// FIRMA HMAC
+// PEDIR EL CÓDIGO AL WORKER
 // ---------------------------------------------------------
 
-function firma(clave, id, name, expires) {
+/* Lo último que devolvió el Worker. El código ya viene cifrado de allí, así que
+   aquí no se vuelve a cifrar: antes se cifraba dos veces (una al escribir y
+   otra al enviar), trabajo de más para el mismo resultado. */
+var ultimo = null;
 
-  return crypto.subtle.importKey(
-    'raw',
-    bytes(clave),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
+var generacion = 0;
 
-  ).then(function (k) {
+function rehacer() {
 
-    return crypto.subtle.sign(
-      'HMAC',
-      k,
-      bytes(id + '-' + name + '-' + expires)
-    );
+  var name = tidyName(campoName.value);
+  var token = campoToken.value.trim();
 
-  }).then(function (mac) {
+  ultimo = null;
 
-    var b = new Uint8Array(mac);
-    var out = '';
+  if (!name || !token) {
+    campoCode.value = '';
+    campoEncrypted.value = '';
+    return Promise.resolve(null);
+  }
 
-    for (var i = 0; i < SIGN_LEN; i++) {
-      out += ALPHABET.charAt(b[i] % 32);
+  // Si llegan dos respuestas desordenadas, sólo vale la de la última edición
+  var actual = ++generacion;
+
+  return fetch(WORKER + '/firmar', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      token: token,
+      nombre: name,
+      term: campoTerm.value
+    })
+
+  }).then(function (r) {
+    return r.json().then(function (d) {
+      if (!r.ok) throw new Error(d.error || ('error ' + r.status));
+      return d;
+    });
+
+  }).then(function (d) {
+
+    if (actual !== generacion) return null;
+
+    campoCode.value = d.codigo;
+    campoEncrypted.value = d.encriptado;
+    ultimo = d;
+
+    return d;
+
+  }).catch(function (e) {
+
+    if (actual === generacion) {
+      campoCode.value = '';
+      campoEncrypted.value = '';
+
+      di('No se pudo crear el código: ' + e.message, 'err');
     }
 
-    return out;
+    return null;
   });
 }
 
-// ---------------------------------------------------------
-// CIFRADO AES-256-GCM
-// ---------------------------------------------------------
+campoName.addEventListener('input', function () {
+  rehacer();
+  di('');
+});
 
-async function encriptarAES(texto) {
-
-  var encoder = new TextEncoder();
-
-  var hash = await crypto.subtle.digest(
-    'SHA-256',
-    encoder.encode(AES_SECRET)
-  );
-
-  var key = await crypto.subtle.importKey(
-    'raw',
-    hash,
-    { name: 'AES-GCM' },
-    false,
-    ['encrypt']
-  );
-
-  var iv = crypto.getRandomValues(new Uint8Array(12));
-
-  var encrypted = await crypto.subtle.encrypt(
-    {
-      name: 'AES-GCM',
-      iv: iv
-    },
-    key,
-    encoder.encode(texto)
-  );
-
-  var resultado = new Uint8Array(
-    iv.length + encrypted.byteLength
-  );
-
-  resultado.set(iv, 0);
-  resultado.set(new Uint8Array(encrypted), iv.length);
-
-  var binary = '';
-
-  resultado.forEach(function (b) {
-    binary += String.fromCharCode(b);
-  });
-
-  return btoa(binary);
-}
-
-// ---------------------------------------------------------
-// GENERAR CÓDIGO Y ENCRIPTADO
-// ---------------------------------------------------------
-
-campoEncrypted.addEventListener('input', function () {
+campoTerm.addEventListener('change', function () {
+  rehacer();
   di('');
 });
 
@@ -397,12 +384,9 @@ function cerrarCamara() {
 function leido(texto) {
 
   var encontrado = '';
-  var nombreQR = '';
 
   try {
-    var q = new URL(texto).searchParams;
-    encontrado = q.get('tv') || '';
-    nombreQR = q.get('name') || '';
+    encontrado = new URL(texto).searchParams.get('tv') || '';
   } catch (e) {
     if (/^[0-9a-zA-Z.:_-]+:\d+$/.test(texto.trim())) {
       encontrado = texto.trim();
@@ -417,18 +401,12 @@ function leido(texto) {
     localStorage.setItem('tv', tv);
   } catch (e) {}
 
-  if (nombreQR) {
-    nombre = nombreQR;
-    campoName.value = nombre;
-    try { localStorage.setItem('name', nombre); } catch (e) {}
-  }
-
   cerrarCamara();
   listo();
 
-  di('Televisor encontrado. Pega el código encriptado.', 'ok');
+  di('Televisor encontrado. Escribe el nombre.', 'ok');
 
-  campoEncrypted.focus();
+  campoName.focus();
 }
 
 // ---------------------------------------------------------
@@ -442,15 +420,23 @@ btnEnviar.onclick = function () {
     return;
   }
 
-  var enc = (campoEncrypted.value || '').trim();
-
-  if (!enc) {
-    di('Pega el código encriptado.', 'err');
-    campoEncrypted.focus();
+  if (!claveElegida()) {
+    di('Elige la clave del cliente.', 'err');
     return;
   }
 
-  enviar(enc);
+  if (!tidyName(campoName.value)) {
+    di('Escribe el nombre.', 'err');
+    campoName.focus();
+    return;
+  }
+
+  rehacer().then(function (code) {
+    if (!code) return;
+    encriptarAES(code).then(function (enc) {
+      enviar(enc);
+    });
+  });
 };
 
 function enviar(code) {
@@ -507,7 +493,7 @@ function enviar(code) {
   }, 8000);
 }
 
-campoEncrypted.addEventListener('keydown', function (e) {
+campoCode.addEventListener('keydown', function (e) {
   if (e.key === 'Enter') btnEnviar.click();
 });
 
