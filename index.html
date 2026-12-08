@@ -76,9 +76,8 @@ button.ghost{background:#272727;color:#f1f1f1}
 
 <div id="form">
 
-<label for="token">Clave de vendedor</label>
-<input id="token" type="password" autocomplete="off"
-  placeholder="Se guarda en este teléfono">
+<label for="key">Clave del cliente</label>
+<select id="key"></select>
 
 <label for="name">Nombre</label>
 <input id="name" type="text" autocomplete="off" placeholder="Carlos">
@@ -118,13 +117,26 @@ button.ghost{background:#272727;color:#f1f1f1}
 // CONFIGURACIÓN
 // ---------------------------------------------------------
 
-// El Worker que firma las licencias (android/cloudflare/licencia-worker.js).
-//
-// Las claves de firma ya NO están en esta página. Antes se firmaba aquí, en el
-// navegador, y para eso claves.json tenía que estar publicado al lado de este
-// archivo: cualquiera podía descargarlo y emitirse una licencia indefinida.
-// Ahora las claves viven sólo en el Worker, y aquí se pide el código ya hecho.
-var WORKER = 'https://asenix-licencias.TU-USUARIO.workers.dev';
+var CLAVES = [];
+
+var ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+var SIGN_LEN = 8;
+
+// IMPORTANTE:
+// Cambia este secreto y configura el mismo en el televisor.
+// Este ejemplo en el navegador NO protege el secreto frente
+// a usuarios que puedan inspeccionar el código fuente.
+var AES_SECRET = 'CAMBIA-ESTA-CLAVE-SECRETA';
+
+var MINUTOS = {
+  '3min': 3,
+  '15min': 15,
+  '1m': 30 * 24 * 60,
+  '3m': 90 * 24 * 60,
+  '6m': 180 * 24 * 60,
+  '1y': 365 * 24 * 60,
+  'forever': 0
+};
 
 // ---------------------------------------------------------
 // ELEMENTOS
@@ -136,7 +148,7 @@ var btnEnviar = document.getElementById('btnEnviar');
 
 var campoName = document.getElementById('name');
 var campoTerm = document.getElementById('term');
-var campoToken = document.getElementById('token');
+var campoKey = document.getElementById('key');
 var campoCode = document.getElementById('code');
 var campoEncrypted = document.getElementById('encrypted');
 
@@ -166,21 +178,47 @@ function di(texto, clase) {
 }
 
 // ---------------------------------------------------------
-// CLAVE DE VENDEDOR
+// CARGAR CLAVES
 // ---------------------------------------------------------
 
-/* Se queda guardada en este teléfono para no teclearla cada vez. No es un
-   secreto fuerte (quien use este teléfono la tiene), sólo evita que cualquiera
-   que encuentre la página pueda emitirse licencias. */
-try {
-  var guardado = localStorage.getItem('token');
-  if (guardado) campoToken.value = guardado;
-} catch (e) {}
+fetch('claves.json').then(function (r) {
+  if (!r.ok) throw new Error('no se pudo leer claves.json');
+  return r.json();
 
-campoToken.addEventListener('input', function () {
-  try { localStorage.setItem('token', campoToken.value); } catch (e) {}
-  di('');
+}).then(function (data) {
+
+  CLAVES = data.claves || [];
+
+  for (var i = 0; i < CLAVES.length; i++) {
+    var c = CLAVES[i];
+    var o = document.createElement('option');
+
+    o.value = c.id;
+    o.textContent = c.cliente
+      ? c.id + ' - ' + c.cliente
+      : 'Clave ' + c.id;
+
+    campoKey.appendChild(o);
+  }
+
+  try {
+    var last = localStorage.getItem('clave');
+    if (last) campoKey.value = last;
+  } catch (e) {}
+
+  rehacer();
+
+}).catch(function (e) {
+  di('No se pudieron cargar las claves: ' + e.message, 'err');
+  btnEnviar.disabled = true;
 });
+
+function claveElegida() {
+  for (var i = 0; i < CLAVES.length; i++) {
+    if (CLAVES[i].id === campoKey.value) return CLAVES[i];
+  }
+  return null;
+}
 
 // ---------------------------------------------------------
 // INTERFAZ
@@ -211,6 +249,22 @@ if (tv) listo();
 // FUNCIONES DE LICENCIA
 // ---------------------------------------------------------
 
+function bytes(texto) {
+  return new TextEncoder().encode(texto);
+}
+
+function dos(n) {
+  return (n < 10 ? '0' : '') + n;
+}
+
+function stamp(d) {
+  return String(d.getFullYear()) +
+    dos(d.getMonth() + 1) +
+    dos(d.getDate()) +
+    dos(d.getHours()) +
+    dos(d.getMinutes());
+}
+
 function tidyName(name) {
   var upper = (name || '').toUpperCase();
 
@@ -235,56 +289,135 @@ function tidyName(name) {
 }
 
 // ---------------------------------------------------------
-// PEDIR EL CÓDIGO AL WORKER
+// FIRMA HMAC
 // ---------------------------------------------------------
 
-/* Lo último que devolvió el Worker. El código ya viene cifrado de allí, así que
-   aquí no se vuelve a cifrar: antes se cifraba dos veces (una al escribir y
-   otra al enviar), trabajo de más para el mismo resultado. */
-var ultimo = null;
+function firma(clave, id, name, expires) {
+
+  return crypto.subtle.importKey(
+    'raw',
+    bytes(clave),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+
+  ).then(function (k) {
+
+    return crypto.subtle.sign(
+      'HMAC',
+      k,
+      bytes(id + '-' + name + '-' + expires)
+    );
+
+  }).then(function (mac) {
+
+    var b = new Uint8Array(mac);
+    var out = '';
+
+    for (var i = 0; i < SIGN_LEN; i++) {
+      out += ALPHABET.charAt(b[i] % 32);
+    }
+
+    return out;
+  });
+}
+
+// ---------------------------------------------------------
+// CIFRADO AES-256-GCM
+// ---------------------------------------------------------
+
+async function encriptarAES(texto) {
+
+  var encoder = new TextEncoder();
+
+  var hash = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(AES_SECRET)
+  );
+
+  var key = await crypto.subtle.importKey(
+    'raw',
+    hash,
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+
+  var encrypted = await crypto.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv: iv
+    },
+    key,
+    encoder.encode(texto)
+  );
+
+  var resultado = new Uint8Array(
+    iv.length + encrypted.byteLength
+  );
+
+  resultado.set(iv, 0);
+  resultado.set(new Uint8Array(encrypted), iv.length);
+
+  var binary = '';
+
+  resultado.forEach(function (b) {
+    binary += String.fromCharCode(b);
+  });
+
+  return btoa(binary);
+}
+
+// ---------------------------------------------------------
+// GENERAR CÓDIGO Y ENCRIPTADO
+// ---------------------------------------------------------
 
 var generacion = 0;
 
 function rehacer() {
 
   var name = tidyName(campoName.value);
-  var token = campoToken.value.trim();
+  var clave = claveElegida();
 
-  ultimo = null;
-
-  if (!name || !token) {
+  if (!name || !clave) {
     campoCode.value = '';
     campoEncrypted.value = '';
-    return Promise.resolve(null);
+    return Promise.resolve('');
   }
 
-  // Si llegan dos respuestas desordenadas, sólo vale la de la última edición
+  var mins = MINUTOS[campoTerm.value];
+
+  var expires = '000000000000';
+
+  if (mins > 0) {
+    var d = new Date();
+    d.setMinutes(d.getMinutes() + mins);
+    expires = stamp(d);
+  }
+
   var actual = ++generacion;
 
-  return fetch(WORKER + '/firmar', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      token: token,
-      nombre: name,
-      term: campoTerm.value
-    })
+  return firma(
+    clave.clave,
+    clave.id,
+    name,
+    expires
 
-  }).then(function (r) {
-    return r.json().then(function (d) {
-      if (!r.ok) throw new Error(d.error || ('error ' + r.status));
-      return d;
-    });
+  ).then(async function (mac) {
 
-  }).then(function (d) {
+    var code = name + '-' + expires + '-' + clave.id + mac;
 
-    if (actual !== generacion) return null;
+    var encrypted = await encriptarAES(code);
 
-    campoCode.value = d.codigo;
-    campoEncrypted.value = d.encriptado;
-    ultimo = d;
+    // Evita mostrar resultados de una edición anterior
+    if (actual !== generacion) return '';
 
-    return d;
+    campoCode.value = code;
+    campoEncrypted.value = encrypted;
+
+    return code;
 
   }).catch(function (e) {
 
@@ -292,10 +425,14 @@ function rehacer() {
       campoCode.value = '';
       campoEncrypted.value = '';
 
-      di('No se pudo crear el código: ' + e.message, 'err');
+      di(
+        'No se pudo crear el código: ' + e.message +
+        ' (se necesita HTTPS).',
+        'err'
+      );
     }
 
-    return null;
+    return '';
   });
 }
 
@@ -305,6 +442,15 @@ campoName.addEventListener('input', function () {
 });
 
 campoTerm.addEventListener('change', function () {
+  rehacer();
+  di('');
+});
+
+campoKey.addEventListener('change', function () {
+  try {
+    localStorage.setItem('clave', campoKey.value);
+  } catch (e) {}
+
   rehacer();
   di('');
 });
