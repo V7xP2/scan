@@ -1,149 +1,378 @@
-
 <!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0f0f0f">
+<meta name="theme-color" content="#0d0f14">
+<!-- VERSIÓN: la cambia sola el hook de git (.git/hooks/pre-commit) en cada commit, junto con version.txt -->
+<meta name="version" content="20261213-024114">
 <title>Activar aparato</title>
+
+<!-- ACTUALIZADOR: pide version.txt sin caché; si en GitHub hay una versión más nueva que la de esta
+     página, recarga con ?v=<nueva> para que el navegador (Safari también) baje la página nueva.
+     Solo lo intenta una vez por versión, para no quedar recargando en bucle. -->
+<script>
+(function () {
+  var mia = document.querySelector('meta[name="version"]').content;
+  fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+    return r.ok ? r.text() : '';
+  }).then(function (texto) {
+    var nueva = (texto || '').trim();
+    if (!nueva || nueva === mia) return;
+    var marca = 'scan-intento-' + nueva;
+    try {
+      if (sessionStorage.getItem(marca)) return;
+      sessionStorage.setItem(marca, '1');
+    } catch (e) { return; }
+    var url = new URL(location.href);
+    url.searchParams.set('v', nueva);
+    location.replace(url.toString());
+  }).catch(function () {});
+})();
+</script>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
+<!-- APP SENCILLA PARA ACTIVAR UN TELEVISOR
+     1. Se abre directo la cámara (o se lee el QR desde una imagen) para encontrar el televisor.
+     2. Se pega el código de activación YA ENCRIPTADO, generado en el otro proyecto (personal_source/scan).
+     3. "Enviar al televisor" lo manda tal cual.
+     Esta app no genera códigos ni tiene claves: no hay nada secreto en este repositorio. -->
+
+<!-- Tema antes de pintar: ?theme=light|dark, si no el del sistema -->
+<script>
+(function () {
+  var tema = new URLSearchParams(location.search).get('theme');
+  if (!tema) tema = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.dataset.theme = tema;
+})();
+</script>
+
 <style>
+:root{
+  --fondo:#0d0f14;--tarjeta:#15171c;--campo:#1f2229;
+  --borde:rgba(255,255,255,.09);--texto:#f2f3f5;--suave:#a8adb8;--tenue:#6b7080;
+  --acento1:#2457f5;--acento2:#00c6ff;--ok:#34d399;--err:#ff6b81;
+  --sombra:0 30px 80px rgba(0,0,0,.55);
+}
+:root[data-theme="light"]{
+  --fondo:#eef1f8;--tarjeta:#fff;--campo:#f3f4f8;
+  --borde:rgba(36,87,245,.14);--texto:#1a1a1a;--suave:#5b6070;--tenue:#8a8fa0;
+  --sombra:0 30px 80px rgba(36,87,245,.18);
+}
 *{box-sizing:border-box}
 body{
   margin:0;min-height:100vh;
   display:flex;justify-content:center;align-items:flex-start;
-  background:#0f0f0f;color:#f1f1f1;
-  font-family:system-ui,-apple-system,Arial,sans-serif;
-  padding:16px;
+  background:radial-gradient(80% 50% at 50% 0%,rgba(36,87,245,.18),transparent 70%),var(--fondo);
+  color:var(--texto);
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  padding:24px 16px;
+  -webkit-font-smoothing:antialiased;
 }
-.card{background:#1c1c1c;width:100%;max-width:420px;padding:24px;border-radius:18px}
-h1{margin:0 0 6px;font-size:22px;line-height:28px}
-.sub{margin:0 0 18px;font-size:15px;line-height:21px;color:#aaa}
-#scanner{width:100%;border-radius:12px;overflow:hidden;margin:14px 0;display:none}
-#scanner video{width:100%!important;display:block}
-label{display:block;font-size:14px;color:#ccc;margin:16px 0 6px}
-input,select{
-  width:100%;padding:14px;
-  border:1px solid #3f3f3f;border-radius:10px;
-  background:#0f0f0f;color:#f1f1f1;font-size:17px;
+.card{
+  width:100%;max-width:420px;
+  display:flex;flex-direction:column;
+  padding:28px 22px 22px;
+  background:radial-gradient(120% 45% at 50% 0%,rgba(36,87,245,.16),transparent 65%),var(--tarjeta);
+  border:1px solid var(--borde);border-radius:24px;
+  box-shadow:var(--sombra);
 }
-input#code,input#encrypted{
-  font-family:ui-monospace,monospace;
-  letter-spacing:1px;
+
+/* Cabecera */
+.cabecera{text-align:center;margin-bottom:18px}
+.icono{
+  display:grid;place-items:center;
+  width:56px;height:56px;margin:0 auto 12px;border-radius:18px;
+  color:#fff;background:linear-gradient(135deg,var(--acento1),var(--acento2));
+  box-shadow:0 12px 30px rgba(36,87,245,.45);
+  animation:respirar 3s ease-in-out infinite;
 }
-input#code{text-transform:uppercase}
+.icono svg{width:26px;height:26px}
+@keyframes respirar{
+  0%,100%{box-shadow:0 12px 30px rgba(36,87,245,.4)}
+  50%{box-shadow:0 12px 40px rgba(0,198,255,.6)}
+}
+h1{margin:0 0 6px;font-size:22px;line-height:28px;font-weight:800;letter-spacing:-.01em}
+.sub{margin:0 auto;max-width:300px;font-size:15px;line-height:21px;color:var(--suave)}
+
+/* Botones */
 button{
-  width:100%;padding:15px;border:0;border-radius:10px;
-  background:#3ea6ff;color:#0f0f0f;
-  font-size:16px;font-weight:600;margin-top:14px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;gap:10px;
+  width:100%;height:52px;padding:0 18px;margin:12px 0 0;
+  border:0;border-radius:14px;
+  font:inherit;font-size:16px;font-weight:700;cursor:pointer;
+  color:#fff;background:linear-gradient(120deg,var(--acento1),var(--acento2));
+  box-shadow:0 10px 24px rgba(36,87,245,.35);
+  transition:transform .15s,box-shadow .2s,opacity .2s;
+  -webkit-tap-highlight-color:transparent;
 }
-button:disabled{opacity:.5}
-button.ghost{background:#272727;color:#f1f1f1}
-#form{display:none}
-#estado{margin-top:16px;min-height:22px;font-size:15px;line-height:21px;color:#aaa}
-#estado.ok{color:#6ee7a8}
-#estado.err{color:#ff8a80}
+button:hover{transform:translateY(-2px)}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.55;transform:none;cursor:default}
+button:focus-visible{outline:3px solid rgba(0,198,255,.5);outline-offset:2px}
+.secundario{color:var(--texto);background:var(--campo);border:1px solid var(--borde);box-shadow:none}
+.secundario:hover{border-color:rgba(0,198,255,.45)}
+/* Iconos por CSS: el JS cambia el texto de estos botones */
+#btnCamara::before,#btnImagen::before,#btnEnviar::before{
+  content:"";flex:none;width:20px;height:20px;background:currentColor;
+  -webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat;
+}
+#btnCamara{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10'/%3E%3C/svg%3E")}
+#btnImagen{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='3' width='18' height='18' rx='3'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='M21 15l-5-5L5 21'/%3E%3C/svg%3E")}
+#btnEnviar{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='4' width='20' height='13' rx='2'/%3E%3Cpath d='M8 21h8M12 17v4'/%3E%3C/svg%3E")}
+
+/* Con un televisor leído: el formulario arriba y los botones de leer abajo, chicos */
+.leer{order:4}
+.con-tv .leer{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.con-tv .leer button{height:44px;margin:0;padding:0 10px;font-size:14px;gap:8px;white-space:nowrap}
+.con-tv #btnCamara{color:var(--texto);background:var(--campo);border:1px solid var(--borde);box-shadow:none}
+#form{display:none;order:2;animation:aparecer .35s ease}
+#estado{order:3}
+@keyframes aparecer{from{opacity:0;transform:translateY(8px)}}
+
+/* Campos */
+.campo{margin-top:16px}
+.campo label{display:block;margin:0 0 8px;font-size:13px;font-weight:600;color:var(--suave)}
+input{
+  width:100%;height:50px;padding:0 14px;
+  border:1px solid var(--borde);border-radius:12px;
+  background:var(--campo);color:var(--texto);
+  font:inherit;font-size:16px;
+  transition:border-color .2s,box-shadow .2s;
+}
+input::placeholder{color:var(--tenue)}
+input:focus{outline:0;border-color:var(--acento2);box-shadow:0 0 0 4px rgba(0,198,255,.15)}
+.con-icono{position:relative}
+.con-icono > svg{
+  position:absolute;left:14px;top:50%;width:19px;height:19px;
+  transform:translateY(-50%);color:var(--tenue);pointer-events:none;transition:color .2s;
+}
+.con-icono input{padding-left:44px}
+.con-icono:focus-within > svg{color:var(--acento2)}
+/* Código: monoespaciado y con botón "Pegar" a la derecha */
+#code{padding-right:92px;font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:14px}
+.pegar{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  width:auto;height:38px;margin:0;padding:0 12px;gap:6px;
+  font-size:13px;color:var(--texto);background:var(--tarjeta);
+  border:1px solid var(--borde);border-radius:10px;box-shadow:none;
+}
+.pegar:hover{transform:translateY(-50%);border-color:rgba(0,198,255,.45)}
+.pegar:active{transform:translateY(-50%) scale(.95)}
+.pegar svg{width:16px;height:16px}
+.ayuda{margin:7px 2px 0;font-size:12px;line-height:17px;color:var(--tenue)}
+#btnEnviar{margin-top:20px}
+
+/* Mensajes y televisor conectado */
+#estado{margin:16px 0 0;font-size:14px;line-height:20px;color:var(--suave);text-align:center}
+#estado:empty{display:none}
+#estado.ok,#estado.err{padding:11px 14px;border-radius:12px;text-align:left}
+#estado.ok{color:var(--ok);background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.25)}
+#estado.err{color:var(--err);background:rgba(255,107,129,.1);border:1px solid rgba(255,107,129,.25)}
 .target{
-  margin-top:16px;padding:12px;border-radius:10px;
-  background:#0f0f0f;font-size:13px;color:#717171;word-break:break-all;
+  display:flex;align-items:center;gap:8px;
+  padding:10px 12px;border-radius:12px;
+  background:var(--campo);border:1px solid var(--borde);
+  font-size:13px;font-weight:600;color:var(--suave);word-break:break-all;
 }
-.hidden{display:none}
+.target::before{
+  content:"";flex:none;width:8px;height:8px;border-radius:50%;
+  background:var(--ok);box-shadow:0 0 0 4px rgba(52,211,153,.18);
+}
+.hidden{display:none!important}
+/* Versión cargada, chiquita al final: para saber si el teléfono tiene la última */
+.version{order:5;margin:16px 0 0;text-align:center;font-size:11px;color:var(--tenue);letter-spacing:.03em}
+
+/* ---------- Cámara a pantalla completa ---------- */
+.camara{position:fixed;inset:0;z-index:50;background:#000;color:#fff;overflow:hidden;animation:aparecer-cam .25s ease}
+.camara[hidden]{display:none}
+@keyframes aparecer-cam{from{opacity:0}}
+/* !important: html5-qrcode le pone position:relative en línea y el video quedaría con alto 0 */
+#scanner{position:absolute!important;inset:0;width:100%!important;height:100%!important;border:0!important;padding:0!important}
+#scanner video{position:absolute;inset:0;width:100%!important;height:100%!important;object-fit:cover}
+#scanner canvas,#scanner img{display:none!important}
+.camara.frontal #scanner video{transform:scaleX(-1)}
+.camara-marco{
+  position:absolute;left:50%;top:50%;
+  width:min(76vw,340px);aspect-ratio:1;transform:translate(-50%,-50%);
+  border:1px solid rgba(255,255,255,.55);
+  box-shadow:0 0 0 100vmax rgba(0,0,0,.35);
+  pointer-events:none;
+}
+.esq{position:absolute;width:30px;height:30px;border:5px solid #3b82f6}
+.esq.a{top:-5px;left:-5px;border-right:0;border-bottom:0}
+.esq.b{top:-5px;right:-5px;border-left:0;border-bottom:0}
+.esq.c{bottom:-5px;left:-5px;border-right:0;border-top:0}
+.esq.d{bottom:-5px;right:-5px;border-left:0;border-top:0}
+.linea{
+  position:absolute;left:0;right:0;top:4%;height:2px;
+  background:linear-gradient(90deg,transparent,#ff3b30 15%,#ff3b30 85%,transparent);
+  box-shadow:0 0 10px rgba(255,59,48,.8);
+  animation:barrer 2s ease-in-out infinite alternate;
+}
+@keyframes barrer{to{top:96%}}
+.camara.leido .esq{border-color:#34d399}
+.camara.leido .linea{opacity:0}
+.camara-arriba,.camara-abajo{position:absolute;left:0;right:0;display:flex;align-items:center;padding:14px 18px}
+.camara-arriba{
+  top:0;justify-content:space-around;
+  padding-top:max(14px,env(safe-area-inset-top));
+  background:linear-gradient(rgba(0,0,0,.55),transparent);
+}
+.camara-abajo{
+  bottom:0;gap:14px;
+  padding-bottom:max(22px,env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,rgba(0,0,0,.55));
+}
+.camara-abajo[hidden]{display:none}
+.camara .ico{
+  display:grid;place-items:center;flex:none;
+  width:48px;height:48px;padding:0;margin:0;
+  color:#fff;background:transparent;border:0;border-radius:50%;box-shadow:none;
+  transition:background .2s,transform .15s;
+}
+.camara .ico:hover{background:rgba(255,255,255,.14);transform:none}
+.camara .ico:active{transform:scale(.9)}
+.camara .ico svg{width:30px;height:30px;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5))}
+.camara .ico.activo{color:#ffd60a}
+.camara .ico.activo .tachado{display:none}
+.camara-ayuda{
+  position:absolute;left:0;right:0;top:calc(50% + min(38vw,170px) + 22px);
+  margin:0;padding:0 24px;text-align:center;font-size:15px;font-weight:600;
+  text-shadow:0 1px 4px rgba(0,0,0,.8);
+}
+#zoom{flex:1;height:30px;padding:0;margin:0;background:transparent;border:0;box-shadow:none;-webkit-appearance:none;appearance:none}
+#zoom:focus{box-shadow:none}
+#zoom::-webkit-slider-runnable-track{height:2px;background:rgba(255,255,255,.6);border-radius:2px}
+#zoom::-moz-range-track{height:2px;background:rgba(255,255,255,.6);border-radius:2px}
+#zoom::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-11px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+#zoom::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:#fff}
+#lectorArchivo{display:none}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
 </style>
 </head>
 
 <body>
 <div class="card">
 
-<h1>Activar aparato</h1>
-<p class="sub" id="intro">Lee el código que aparece en la pantalla del televisor.</p>
+<div class="cabecera">
+  <div class="icono" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+      <rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/>
+    </svg>
+  </div>
+  <h1>Activar aparato</h1>
+  <p class="sub" id="intro">Lee el código que aparece en la pantalla del televisor.</p>
+</div>
 
-<div id="scanner"></div>
+<!-- Cámara a pantalla completa: se abre sola al entrar -->
+<div class="camara" id="camara" hidden>
+  <div id="scanner"></div>
+  <div class="camara-marco" aria-hidden="true">
+    <span class="esq a"></span><span class="esq b"></span>
+    <span class="esq c"></span><span class="esq d"></span>
+    <i class="linea"></i>
+  </div>
+  <div class="camara-arriba">
+    <button type="button" class="ico" id="camMenu" aria-label="Volver al formulario">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+    </button>
+    <button type="button" class="ico" id="camGaleria" aria-label="Leer QR desde una imagen">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M21 16l-5-5-9 9"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>
+    </button>
+    <button type="button" class="ico" id="camFlash" aria-label="Linterna" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/><path class="tachado" d="M3 3l18 18"/></svg>
+    </button>
+    <button type="button" class="ico" id="camGirar" aria-label="Cambiar de cámara">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/><circle cx="12" cy="12" r="2.5"/></svg>
+    </button>
+  </div>
+  <p class="camara-ayuda" id="camAyuda">Apunta al código del televisor</p>
+  <div class="camara-abajo" id="camZoom" hidden>
+    <button type="button" class="ico" id="zoomMenos" aria-label="Alejar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6"/></svg>
+    </button>
+    <input type="range" id="zoom" aria-label="Zoom">
+    <button type="button" class="ico" id="zoomMas" aria-label="Acercar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M7.5 10.5h6M10.5 7.5v6"/></svg>
+    </button>
+  </div>
+</div>
+<!-- Lector aparte para imágenes, así no choca con la cámara -->
+<div id="lectorArchivo"></div>
 
-<button id="btnCamara">Leer código con la cámara</button>
-
-
-<button id="btnImagen" class="ghost">
-  <span>📁 Leer QR desde una imagen</span>
-</button>
-
-<input
-  type="file"
-  id="imagenQR"
-  accept="image/*"
-  style="display:none"
->
+<div class="leer">
+  <button id="btnCamara">Leer código con la cámara</button>
+  <button id="btnImagen" class="secundario">Leer QR desde una imagen</button>
+</div>
+<input type="file" id="imagenQR" accept="image/*" hidden>
 
 <div id="form">
+  <div class="target hidden" id="target"></div>
 
-<label for="name">Nombre</label>
-<input id="name" type="text" readonly
-  placeholder="Viene del código QR">
+  <div class="campo">
+    <label for="name">Nombre del cliente</label>
+    <div class="con-icono">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+      <input id="name" type="text" autocomplete="off" placeholder="Ej.: Carlos">
+    </div>
+  </div>
 
-<label for="encrypted">Encriptado (AES-256-GCM)</label>
-<input id="encrypted" type="text"
-  autocomplete="off" spellcheck="false"
-  placeholder="Se genera solo, o pega uno aquí">
+  <div class="campo">
+    <label for="code">Código de activación</label>
+    <div class="con-icono">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M18 5l2 2"/></svg>
+      <input id="code" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pega aquí el código">
+      <button type="button" class="pegar" id="btnPegar">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+        Pegar
+      </button>
+    </div>
+    <p class="ayuda">El código encriptado que te pasaron para este cliente.</p>
+  </div>
 
-<button id="btnEnviar">Enviar al televisor</button>
-
+  <button id="btnEnviar">Enviar al televisor</button>
 </div>
 
 <p id="estado"></p>
-<div class="target hidden" id="target"></div>
+
+<p class="version" id="version"></p>
 
 </div>
 
 <script>
-
 // ---------------------------------------------------------
-// CONFIGURACIÓN
-// ---------------------------------------------------------
-
-var CLAVES = [];
-
-var ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-var SIGN_LEN = 8;
-
-// IMPORTANTE:
-// Cambia este secreto y configura el mismo en el televisor.
-// Este ejemplo en el navegador NO protege el secreto frente
-// a usuarios que puedan inspeccionar el código fuente.
-var AES_SECRET = 'CAMBIA-ESTA-CLAVE-SECRETA';
-
-var MINUTOS = {
-  '3min': 3,
-  '15min': 15,
-  '1m': 30 * 24 * 60,
-  '3m': 90 * 24 * 60,
-  '6m': 180 * 24 * 60,
-  '1y': 365 * 24 * 60,
-  'forever': 0
-};
-
-// ---------------------------------------------------------
-// ELEMENTOS
+// ELEMENTOS Y ESTADO
 // ---------------------------------------------------------
 
 var estado = document.getElementById('estado');
 var btnCamara = document.getElementById('btnCamara');
+var btnImagen = document.getElementById('btnImagen');
 var btnEnviar = document.getElementById('btnEnviar');
-
+var imagenQR = document.getElementById('imagenQR');
 var campoName = document.getElementById('name');
-var campoEncrypted = document.getElementById('encrypted');
-
+var campoCode = document.getElementById('code');
 var form = document.getElementById('form');
-var caja = document.getElementById('scanner');
+var card = document.querySelector('.card');
+
+var camara = document.getElementById('camara');
+var camAyuda = document.getElementById('camAyuda');
+var camFlash = document.getElementById('camFlash');
+var camZoom = document.getElementById('camZoom');
+var zoom = document.getElementById('zoom');
 
 var scanner = null;
-
-// ---------------------------------------------------------
-// TELEVISOR
-// ---------------------------------------------------------
+var mirando = 'environment';   // cámara de atrás; 'user' es la de adelante
+var linterna = false;
+var yaLeido = false;
 
 var params = new URLSearchParams(location.search);
 var tv = params.get('tv') || '';
-var nombre = params.get('name') || '';
+var urlName = params.get('name') || '';
 
 if (tv) {
   try { localStorage.setItem('tv', tv); } catch (e) {}
@@ -151,377 +380,237 @@ if (tv) {
   try { tv = localStorage.getItem('tv') || ''; } catch (e) {}
 }
 
-if (nombre) {
-  try { localStorage.setItem('name', nombre); } catch (e) {}
-} else {
-  try { nombre = localStorage.getItem('name') || ''; } catch (e) {}
-}
-
-campoName.value = nombre;
-
 function di(texto, clase) {
   estado.textContent = texto;
   estado.className = clase || '';
 }
 
-// ---------------------------------------------------------
-// INTERFAZ
-// ---------------------------------------------------------
-
-function mostrarDestino() {
-  var t = document.getElementById('target');
-
-  if (!tv) return;
-
-  t.textContent = 'Televisor: ' + tv;
-  t.classList.remove('hidden');
-}
-
-function listo() {
-  form.style.display = 'block';
-  mostrarDestino();
-
-  document.getElementById('intro').textContent =
-    'Pega el código encriptado y envíalo al televisor.';
-
-  btnCamara.textContent = 'Leer otro televisor';
-}
-
-if (tv) listo();
+document.getElementById('version').textContent =
+  'Versión ' + document.querySelector('meta[name="version"]').content;
 
 // ---------------------------------------------------------
-// FUNCIONES DE LICENCIA
+// FORMULARIO
 // ---------------------------------------------------------
 
-function bytes(texto) {
-  return new TextEncoder().encode(texto);
-}
-
-function dos(n) {
-  return (n < 10 ? '0' : '') + n;
-}
-
-function stamp(d) {
-  return String(d.getFullYear()) +
-    dos(d.getMonth() + 1) +
-    dos(d.getDate()) +
-    dos(d.getHours()) +
-    dos(d.getMinutes());
-}
-
-function tidyName(name) {
-  var upper = (name || '').toUpperCase();
-
-  var from = 'ÁÀÄÂÃÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇ';
-  var to = 'AAAAAEEEEIIIIOOOOOUUUUNC';
-
-  var out = '';
-
-  for (var i = 0; i < upper.length; i++) {
-    var ch = upper.charAt(i);
-    var acento = from.indexOf(ch);
-
-    if (acento >= 0) ch = to.charAt(acento);
-
-    if ((ch >= 'A' && ch <= 'Z') ||
-        (ch >= '0' && ch <= '9')) {
-      out += ch;
-    }
-  }
-
-  return out;
-}
-
-// ---------------------------------------------------------
-// FIRMA HMAC
-// ---------------------------------------------------------
-
-function firma(clave, id, name, expires) {
-
-  return crypto.subtle.importKey(
-    'raw',
-    bytes(clave),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-
-  ).then(function (k) {
-
-    return crypto.subtle.sign(
-      'HMAC',
-      k,
-      bytes(id + '-' + name + '-' + expires)
-    );
-
-  }).then(function (mac) {
-
-    var b = new Uint8Array(mac);
-    var out = '';
-
-    for (var i = 0; i < SIGN_LEN; i++) {
-      out += ALPHABET.charAt(b[i] % 32);
-    }
-
-    return out;
-  });
-}
-
-// ---------------------------------------------------------
-// CIFRADO AES-256-GCM
-// ---------------------------------------------------------
-
-async function encriptarAES(texto) {
-
-  var encoder = new TextEncoder();
-
-  var hash = await crypto.subtle.digest(
-    'SHA-256',
-    encoder.encode(AES_SECRET)
-  );
-
-  var key = await crypto.subtle.importKey(
-    'raw',
-    hash,
-    { name: 'AES-GCM' },
-    false,
-    ['encrypt']
-  );
-
-  var iv = crypto.getRandomValues(new Uint8Array(12));
-
-  var encrypted = await crypto.subtle.encrypt(
-    {
-      name: 'AES-GCM',
-      iv: iv
-    },
-    key,
-    encoder.encode(texto)
-  );
-
-  var resultado = new Uint8Array(
-    iv.length + encrypted.byteLength
-  );
-
-  resultado.set(iv, 0);
-  resultado.set(new Uint8Array(encrypted), iv.length);
-
-  var binary = '';
-
-  resultado.forEach(function (b) {
-    binary += String.fromCharCode(b);
-  });
-
-  return btoa(binary);
-}
-
-// ---------------------------------------------------------
-// GENERAR CÓDIGO Y ENCRIPTADO
-// ---------------------------------------------------------
-
-campoEncrypted.addEventListener('input', function () {
+// En blanco en cada escaneo
+function limpiarFormulario() {
+  campoName.value = '';
+  campoCode.value = '';
   di('');
+}
+
+function listo(nombre) {
+  limpiarFormulario();
+  if (nombre) campoName.value = nombre;
+  form.style.display = 'block';
+  card.classList.add('con-tv');
+
+  var t = document.getElementById('target');
+  t.textContent = 'Conectado a ' + tv;
+  t.classList.remove('hidden');
+
+  document.getElementById('intro').textContent = 'Escribe el nombre, pega el código y envíalo al televisor.';
+  btnCamara.textContent = 'Otro televisor';
+  btnImagen.textContent = 'Desde imagen';
+}
+
+// Pegar desde el portapapeles (si el navegador no deja, se pega a mano)
+document.getElementById('btnPegar').onclick = function () {
+  if (!navigator.clipboard || !navigator.clipboard.readText) {
+    campoCode.focus();
+    di('Mantén presionado el campo y elige "Pegar".');
+    return;
+  }
+  navigator.clipboard.readText().then(function (texto) {
+    campoCode.value = (texto || '').trim();
+    di('');
+  }).catch(function () {
+    campoCode.focus();
+    di('Mantén presionado el campo y elige "Pegar".');
+  });
+};
+
+campoCode.addEventListener('input', function () { di(''); });
+campoCode.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') btnEnviar.click();
 });
 
 // ---------------------------------------------------------
-// CÁMARA Y QR
+// CÁMARA
 // ---------------------------------------------------------
 
 btnCamara.onclick = abrirCamara;
 
-function abrirCamara() {
-
+// sinLimpiar === true solo al entrar: así no se borra el ?name= de la URL
+function abrirCamara(sinLimpiar) {
   if (!window.isSecureContext) {
     di('La cámara necesita https.', 'err');
     return;
   }
-
   if (typeof Html5Qrcode === 'undefined') {
     di('No se pudo cargar el lector de códigos.', 'err');
     return;
   }
+  yaLeido = false;
+  if (sinLimpiar !== true) limpiarFormulario();
+  camara.classList.remove('leido');
+  camara.hidden = false;
+  encender();
+}
 
-  btnCamara.disabled = true;
-  di('Pidiendo permiso de cámara...');
+function encender() {
+  camAyuda.textContent = 'Pidiendo permiso de cámara...';
+  camZoom.hidden = true;
+  marcarLinterna(false);
+  camara.classList.toggle('frontal', mirando === 'user');
 
-  caja.style.display = 'block';
+  if (!scanner) scanner = new Html5Qrcode('scanner', { verbose: false });
 
-  if (!scanner) {
-    scanner = new Html5Qrcode('scanner');
-  }
-
-  scanner.start(
-    { facingMode: 'environment' },
-    { fps: 10, qrbox: { width: 230, height: 230 } },
-    leido
-
-  ).then(function () {
-
-    di('Apunta al código del televisor');
-
-    btnCamara.textContent = 'Detener cámara';
-    btnCamara.disabled = false;
-    btnCamara.onclick = cerrarCamara;
-
+  // Sin qrbox: lee toda la imagen; el recuadro de la pantalla es solo de guía
+  scanner.start({ facingMode: mirando }, { fps: 12 }, leido).then(function () {
+    camAyuda.textContent = 'Apunta al código del televisor';
+    prepararZoom();
   }).catch(function (err) {
-
-    btnCamara.disabled = false;
-    caja.style.display = 'none';
-
-    di(
-      'No se pudo abrir la cámara: ' +
-      (err && err.message ? err.message : err),
-      'err'
-    );
+    cerrarCamara();
+    di('No se pudo abrir la cámara: ' + (err && err.message ? err.message : err), 'err');
   });
+}
+
+// El zoom solo aparece si la cámara lo permite (algunos Android tardan un momento en decirlo)
+function prepararZoom(reintento) {
+  var caps = {};
+  try { caps = scanner.getRunningTrackCapabilities() || {}; } catch (e) {}
+  if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+    zoom.min = caps.zoom.min;
+    zoom.max = caps.zoom.max;
+    zoom.step = caps.zoom.step || 0.1;
+    zoom.value = caps.zoom.min;
+    camZoom.hidden = false;
+  } else if (!reintento) {
+    setTimeout(function () { if (scanner && scanner.isScanning) prepararZoom(true); }, 700);
+  }
+}
+
+function aplicar(ajuste) {
+  return scanner.applyVideoConstraints({ advanced: [ajuste] }).catch(function () {});
+}
+
+zoom.addEventListener('input', function () { aplicar({ zoom: Number(zoom.value) }); });
+function pasoZoom(dir) {
+  var v = Number(zoom.value) + dir * (Number(zoom.max) - Number(zoom.min)) / 5;
+  zoom.value = Math.min(Number(zoom.max), Math.max(Number(zoom.min), v));
+  aplicar({ zoom: Number(zoom.value) });
+}
+document.getElementById('zoomMenos').onclick = function () { pasoZoom(-1); };
+document.getElementById('zoomMas').onclick = function () { pasoZoom(1); };
+
+// Linterna: siempre visible; si el teléfono no la deja usar (iPhone), se avisa
+function marcarLinterna(encendida) {
+  linterna = encendida;
+  camFlash.classList.toggle('activo', encendida);
+  camFlash.setAttribute('aria-pressed', encendida);
+}
+camFlash.onclick = function () {
+  if (!scanner || !scanner.isScanning) return;
+  var quiero = !linterna;
+  marcarLinterna(quiero);
+  scanner.applyVideoConstraints({ advanced: [{ torch: quiero }] }).then(function () {
+    camAyuda.textContent = quiero ? 'Linterna encendida' : 'Apunta al código del televisor';
+  }).catch(function () {
+    marcarLinterna(false);
+    camAyuda.textContent = mirando === 'user'
+      ? 'La cámara de adelante no tiene linterna'
+      : 'Este teléfono no deja usar la linterna desde el navegador';
+    setTimeout(function () {
+      if (!camara.hidden) camAyuda.textContent = 'Apunta al código del televisor';
+    }, 2500);
+  });
+};
+
+document.getElementById('camGirar').onclick = function () {
+  mirando = mirando === 'environment' ? 'user' : 'environment';
+  apagar().then(encender);
+};
+document.getElementById('camGaleria').onclick = function () { imagenQR.click(); };
+document.getElementById('camMenu').onclick = cerrarCamara;
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape' && !camara.hidden) cerrarCamara();
+});
+
+function apagar() {
+  if (!scanner || !scanner.isScanning) return Promise.resolve();
+  return scanner.stop().then(function () { scanner.clear(); }).catch(function () {});
 }
 
 function cerrarCamara() {
-
-  if (!scanner) return;
-
-  scanner.stop().then(function () {
-
-    scanner.clear();
-
-    caja.style.display = 'none';
-
-    btnCamara.textContent = tv
-      ? 'Leer otro televisor'
-      : 'Leer código con la cámara';
-
-    btnCamara.disabled = false;
-    btnCamara.onclick = abrirCamara;
+  return apagar().then(function () {
+    camara.hidden = true;
+    btnCamara.textContent = tv ? 'Otro televisor' : 'Leer código con la cámara';
   });
 }
 
-function leido(texto) {
+// ---------------------------------------------------------
+// QR LEÍDO (cámara o imagen)
+// ---------------------------------------------------------
+// El QR del televisor trae ?tv=IP:puerto y, a veces, &name= con el nombre del cliente.
 
+function leido(texto) {
   var encontrado = '';
-  var nombreQR = '';
+  var nombreQr = '';
 
   try {
-    var q = new URL(texto).searchParams;
-    encontrado = q.get('tv') || '';
-    nombreQR = q.get('name') || '';
+    var datos = new URL(texto).searchParams;
+    encontrado = datos.get('tv') || '';
+    nombreQr = (datos.get('name') || '').trim();
   } catch (e) {
-    if (/^[0-9a-zA-Z.:_-]+:\d+$/.test(texto.trim())) {
-      encontrado = texto.trim();
-    }
+    if (/^[0-9a-zA-Z.:_-]+:\d+$/.test(texto.trim())) encontrado = texto.trim();
   }
 
-  if (!encontrado) return;
+  if (!encontrado) {
+    if (!camara.hidden) camAyuda.textContent = 'Ese código no es de un televisor';
+    return false;
+  }
+
+  // La cámara sigue leyendo varias veces por segundo: solo cuenta la primera
+  if (yaLeido) return true;
+  yaLeido = true;
 
   tv = encontrado;
+  try { localStorage.setItem('tv', tv); } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(60);
 
-  try {
-    localStorage.setItem('tv', tv);
-  } catch (e) {}
+  var terminar = function () {
+    cerrarCamara().then(function () {
+      listo(nombreQr);
+      if (nombreQr) {
+        di('Televisor encontrado. Pega el código de activación.', 'ok');
+        campoCode.focus();
+      } else {
+        di('Televisor encontrado. Escribe el nombre y pega el código.', 'ok');
+        campoName.focus();
+      }
+    });
+  };
 
-  if (nombreQR) {
-    nombre = nombreQR;
-    campoName.value = nombre;
-    try { localStorage.setItem('name', nombre); } catch (e) {}
+  // Las esquinas se ponen verdes un momento antes de cerrar
+  if (!camara.hidden) {
+    camara.classList.add('leido');
+    camAyuda.textContent = '¡Listo!';
+    setTimeout(terminar, 450);
+  } else {
+    terminar();
   }
-
-  cerrarCamara();
-  listo();
-
-  di('Televisor encontrado. Pega el código encriptado.', 'ok');
-
-  campoEncrypted.focus();
+  return true;
 }
 
 // ---------------------------------------------------------
-// ENVIAR LICENCIA
+// LEER QR DESDE UNA IMAGEN
 // ---------------------------------------------------------
 
-btnEnviar.onclick = function () {
+btnImagen.onclick = function () { imagenQR.click(); };
 
-  if (!tv) {
-    di('Primero lee el código del televisor.', 'err');
-    return;
-  }
-
-  var enc = (campoEncrypted.value || '').trim();
-
-  if (!enc) {
-    di('Pega el código encriptado.', 'err');
-    campoEncrypted.focus();
-    return;
-  }
-
-  enviar(enc);
-};
-
-function enviar(code) {
-
-  btnEnviar.disabled = true;
-  di('Enviando al televisor...');
-
-  var img = new Image();
-  var acabado = false;
-
-  img.onload = function () {
-
-    if (acabado) return;
-    acabado = true;
-
-    btnEnviar.disabled = false;
-
-    di('Enviado. Mira la pantalla del televisor.', 'ok');
-  };
-
-  img.onerror = function () {
-
-    if (acabado) return;
-    acabado = true;
-
-    btnEnviar.disabled = false;
-
-    di(
-      'No hubo respuesta del televisor. Si la pantalla cambió, ' +
-      'ya quedó activado. Comprueba la misma Wi-Fi.',
-      'err'
-    );
-  };
-
-  // Se conserva el envío original de la licencia.
-  // El campo AES es una visualización adicional.
-  img.src = 'http://' + tv + '/activar?lic=' +
-    encodeURIComponent(code) +
-    '&t=' + Date.now();
-
-  setTimeout(function () {
-
-    if (acabado) return;
-
-    acabado = true;
-    btnEnviar.disabled = false;
-
-    di(
-      'El televisor no contestó. Comprueba que esté encendido ' +
-      'y en la misma Wi-Fi.',
-      'err'
-    );
-
-  }, 8000);
-}
-
-campoEncrypted.addEventListener('keydown', function (e) {
-  if (e.key === 'Enter') btnEnviar.click();
-});
-
-var btnImagen = document.getElementById('btnImagen');
-var imagenQR = document.getElementById('imagenQR');
-
-btnImagen.onclick = function () {
-  imagenQR.click();
-};
-
-imagenQR.addEventListener('change', async function () {
-
+imagenQR.addEventListener('change', function () {
   var archivo = imagenQR.files[0];
-
   if (!archivo) return;
 
   if (typeof Html5Qrcode === 'undefined') {
@@ -530,31 +619,90 @@ imagenQR.addEventListener('change', async function () {
   }
 
   btnImagen.disabled = true;
-  di('Leyendo imagen...');
+  limpiarFormulario();
+  yaLeido = false;
+  if (camara.hidden) di('Leyendo imagen...');
+  else camAyuda.textContent = 'Leyendo imagen...';
 
-  try {
-
-    var lector = new Html5Qrcode('scanner');
-
-    var resultado = await lector.scanFile(archivo, false);
-
-    // Utiliza la misma función que procesa el QR de la cámara
-    leido(resultado);
-
-    di('QR encontrado correctamente.', 'ok');
-
-  } catch (error) {
-
-    di('No se encontró ningún QR en la imagen.', 'err');
-
-  } finally {
-
+  // Lector aparte: el de la cámara puede estar encendido
+  new Html5Qrcode('lectorArchivo', { verbose: false }).scanFile(archivo, false).then(function (resultado) {
+    if (!leido(resultado) && camara.hidden) di('El QR de la imagen no es de un televisor.', 'err');
+  }).catch(function () {
+    if (camara.hidden) di('No se encontró ningún QR en la imagen.', 'err');
+    else camAyuda.textContent = 'No se encontró ningún QR en la imagen';
+  }).then(function () {
     btnImagen.disabled = false;
     imagenQR.value = '';
-
-  }
-
+  });
 });
+
+// ---------------------------------------------------------
+// ENVIAR AL TELEVISOR
+// ---------------------------------------------------------
+// Se manda el código tal cual se pegó (ya viene encriptado del otro proyecto).
+
+// El código legible (NOMBRE-202701120058-23ABCDEFGH) no sirve aquí: hay que pegar el encriptado
+var PARECE_SIN_ENCRIPTAR = /^[A-Z0-9]+-\d{12}-[0-9A-Z]{10}$/i;
+
+btnEnviar.onclick = function () {
+  var code = campoCode.value.trim();
+
+  if (!tv) {
+    di('Primero lee el código del televisor.', 'err');
+    return;
+  }
+  if (!code) {
+    di('Pega el código de activación.', 'err');
+    campoCode.focus();
+    return;
+  }
+  if (PARECE_SIN_ENCRIPTAR.test(code)) {
+    di('Ese es el código sin encriptar. Pega el código encriptado.', 'err');
+    campoCode.focus();
+    return;
+  }
+  enviar(code);
+};
+
+function enviar(code) {
+  btnEnviar.disabled = true;
+  di('Enviando al televisor...');
+
+  var img = new Image();
+  var acabado = false;
+
+  img.onload = function () {
+    if (acabado) return;
+    acabado = true;
+    btnEnviar.disabled = false;
+    di('Enviado. Mira la pantalla del televisor.', 'ok');
+  };
+
+  img.onerror = function () {
+    if (acabado) return;
+    acabado = true;
+    btnEnviar.disabled = false;
+    di('No hubo respuesta del televisor. Si la pantalla cambió, ya quedó activado. Comprueba la misma Wi-Fi.', 'err');
+  };
+
+  img.src = 'http://' + tv + '/activar?lic=' + encodeURIComponent(code) + '&t=' + Date.now();
+
+  setTimeout(function () {
+    if (acabado) return;
+    acabado = true;
+    btnEnviar.disabled = false;
+    di('El televisor no contestó. Comprueba que esté encendido y en la misma Wi-Fi.', 'err');
+  }, 8000);
+}
+
+// ---------------------------------------------------------
+// AL ENTRAR
+// ---------------------------------------------------------
+// Con un televisor ya conocido (?tv= o el último usado) se muestra el formulario;
+// igual se abre la cámara directo para leer el televisor que toca.
+
+if (tv) listo(urlName);
+abrirCamara(true);
 </script>
 </body>
 </html>
